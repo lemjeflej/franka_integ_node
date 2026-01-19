@@ -24,12 +24,12 @@ class IntegVisionNode:
         self.current_cartesian_pose = None
 
         # Define the folder to save images
-        self.save_folder = "/home/franka/Pictures/integ_saved_images"
+        self.save_folder = "/home/juan/Pictures/integ_saved_images"
         if not os.path.exists(self.save_folder):
             os.makedirs(self.save_folder)
 
         # Define the file to save Cartesian poses
-        self.cart_poses_file = os.path.join(self.save_folder, "cart_poses.txt")
+        self.cart_poses_file = os.path.join(self.save_folder, "cart_poses.csv")
         with open(self.cart_poses_file, 'w') as f:
             f.write("Image Name, TCP poses (t00, t10, t20, t30, t10, t11, t12, t13, t20, t21, t22, t23, t30, t31, t32, t33) \n")
 

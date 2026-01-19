@@ -18,7 +18,7 @@ class IntegVisualServoingNode:
         rospy.Subscriber('/franka_state_controller/franka_states', FrankaState, self.cart_states_callback)
 
         # Publisher
-        self.cart_vel_pub = rospy.Publisher('/cart_vel_desired_', TwistStamped, queue_size=10)
+        self.cart_vel_pub = rospy.Publisher('/cart_vel_desired', TwistStamped, queue_size=10)
 
         # Rate of the loop 
         self.rate = rospy.Rate(10)
@@ -49,13 +49,16 @@ class IntegVisualServoingNode:
             rospy.logerr(f"Failed to process image: {e}")
 
     def run(self):
+        # Main control loop running at a fixed frequency (self.rate)
         while not rospy.is_shutdown():
-            
+            if self.latest_image is None or self.current_cartesian_pose is None:
+                self.rate.sleep()
+                continue
+
             ##############################
             # Develop your custom code here
             ##############################
-            
-            #Example of publishing zero velocity
+
             twist_msg = TwistStamped()
             twist_msg.header.stamp = rospy.Time.now()
             twist_msg.twist.linear.x = 0.0
@@ -64,10 +67,11 @@ class IntegVisualServoingNode:
             twist_msg.twist.angular.x = 0.0
             twist_msg.twist.angular.y = 0.0
             twist_msg.twist.angular.z = 0.0
-            self.cart_vel_pub.publish(twist_msg)
-            rospy.loginfo("Published zero Cartesian velocity")
 
-        self.rate.sleep()
+            self.cart_vel_pub.publish(twist_msg)
+            rospy.loginfo_throttle(1.0, "Publishing Cartesian velocity")
+
+            self.rate.sleep()
 
 if __name__ == '__main__':
     try:
