@@ -1,0 +1,22 @@
+# ── Consigne visuelle ────────────────────────────────────────────────────────
+u_star: 468.0       # projection de la pointe outil dans l'image (calculée depuis O_T_C)
+v_star: 26.0        # idem — ≠ centre image car caméra est décalée de l'axe outil
+a_star: 4000.0      # surface cible en pixels² (à régler selon les images)
+Z_star: 0.15        # profondeur cible estimée en mètres
+
+# ── Gains ────────────────────────────────────────────────────────────────────
+lambda_xy: 0.3      # gain erreur position (u, v)
+lambda_a:  0.05     # gain erreur surface  (a)
+
+# ── Vitesse max par composante (sécurité) ────────────────────────────────────
+v_max: 0.01         # m/s — matches cart_imp_integ_follow internal limit
+
+# ── Sécurité force ───────────────────────────────────────────────────────────
+f_ext_z_max: 5.0    # N — stop si force Z dépasse ce seuil
+
+# ── Phase d'insertion (boucle ouverte) ───────────────────────────────────────
+v_insertion: 0.02   # m/s — vitesse de descente en insertion
+
+# ── Critère d'alignement avant insertion ─────────────────────────────────────
+eps_px:   5.0       # pixels — tolérance u, v (~1mm à Z=0.15m)
+n_frames: 10        # frames consécutives pour valider l'alignement (1s à 10Hz)

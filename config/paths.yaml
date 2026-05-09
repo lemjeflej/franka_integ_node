@@ -1,0 +1,3 @@
+# Chemins de sortie pour l'acquisition — relatifs à la racine du workspace (~/peg-fr3/)
+mire_dir: data/mire   # images + poses du damier (palier 1 mode mire)
+trou_dir: data/trou   # images continues du trou (palier 1 mode trou)

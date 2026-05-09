@@ -1,0 +1,10 @@
+<launch>
+  <!-- Nœud d'acquisition : souscrit caméra + pose robot + topic /actions -->
+  <node name="integ_vision_node" pkg="franka_integ_node" type="integ_vision_node.py" output="screen">
+    <!-- Charge les chemins de sortie (mire_dir, trou_dir) comme paramètres ROS -->
+    <rosparam file="$(find franka_integ_node)/config/paths.yaml" command="load"/>
+  </node>
+
+  <!-- Interface de déclenchement Tkinter (boutons Shot mire / Start-Stop trou / Quit) -->
+  <node name="actions_gui" pkg="franka_integ_node" type="actions_gui.py" output="screen"/>
+</launch>

@@ -9,6 +9,7 @@ project(franka_integ_node)
 ## is used, also find other catkin packages
 find_package(catkin REQUIRED COMPONENTS
   cv_bridge
+  franka_msgs
   geometry_msgs
   rospy
   sensor_msgs
@@ -163,7 +164,10 @@ include_directories(
 ## in contrast to setup.py, you can choose the destination
 catkin_install_python(PROGRAMS
   scripts/integ_vision_node.py
+  scripts/actions_gui.py
   scripts/integ_visual_servoing_node.py
+  scripts/hole_detection.py
+  scripts/interaction_matrix.py
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
 )
 
