@@ -3,7 +3,7 @@
   <node name="integ_visual_servoing_node" pkg="franka_integ_node" type="integ_visual_servoing_node.py" output="screen">
     <!-- Intrinsèques caméra -->
     <rosparam file="$(find franka_integ_node)/config/camera_intrinsics.yaml" command="load"/>
-    <!-- Calibration main-œil (O_T_C) -->
+    <!-- Calibration hand-eye (O_T_C) -->
     <rosparam file="$(find franka_integ_node)/config/hand_eye.yaml" command="load"/>
     <!-- Gains, vitesses, seuils -->
     <rosparam file="$(find franka_integ_node)/config/servoing_params.yaml" command="load"/>

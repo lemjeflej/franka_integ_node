@@ -1,10 +1,34 @@
 #!/usr/bin/env python3
+"""
+Nœud d'acquisition — Palier 5 (calibration hand-eye + dataset trou).
 
-# [AJOUT] imports manquants pour csv, threading, numpy, rospkg et Int32
+Rôle dans le pipeline
+─────────────────────
+Ce nœud écoute la caméra et le robot en continu.  Il réagit aux commandes
+envoyées par actions_gui.py sur le topic /actions :
+
+  valeur 1 → "shot mire"  : sauvegarde une image + la pose ᴮT_O courante
+                             dans data/mire/  (pour la calibration hand-eye)
+  valeur 2 → "toggle trou": démarre / arrête l'enregistrement continu de
+                             toutes les images dans data/trou/
+                             (pour entraîner / valider hole_detection.py)
+
+Formats des fichiers produits
+──────────────────────────────
+  data/mire/img_NNN.jpg        — image caméra au moment du shot
+  data/mire/cart_poses.csv     — index, puis les 16 valeurs de ᴮT_O (row-major)
+  data/trou/img_t_NNNNN.jpg    — frames continues pendant l'enregistrement trou
+
+Thread-safety
+─────────────
+Les callbacks ROS (image_callback, cart_states_callback) tournent dans le
+thread spin() et peuvent écrire dans les mêmes variables que le callback
+actions_callback.  Un threading.Lock protège tous les accès partagés.
+"""
+
 import csv
 import os
 import threading
-import time
 
 import cv2
 import numpy as np
@@ -12,114 +36,134 @@ import rospy
 import rospkg
 from cv_bridge import CvBridge
 from franka_msgs.msg import FrankaState
-from geometry_msgs.msg import PoseStamped
-from sensor_msgs.msg import Image, JointState
-from std_msgs.msg import Float64MultiArray, Int32
+from sensor_msgs.msg import Image
+from std_msgs.msg import Int32
+
 
 class IntegVisionNode:
+
     def __init__(self):
-        # Initialize the node
         rospy.init_node('integ_vision_node', anonymous=True)
 
-        # Init variables
+        # ── Conversion ROS Image ↔ OpenCV ─────────────────────────────────────
         self.bridge = CvBridge()
-        self.latest_image = None
+
+        # Dernière image et dernière pose reçues (None jusqu'au premier message)
+        self.latest_image          = None
         self.current_cartesian_pose = None
 
-        # [AJOUT] variables pour l'enregistrement continu et la protection des accès concurrents
+        # ── État de l'enregistrement trou ─────────────────────────────────────
+        # trou_recording passe à True quand l'utilisateur clique "Start trou"
+        # et repasse à False sur "Stop trou".  Toute modification doit se faire
+        # sous self._lock pour être cohérente avec image_callback.
         self.trou_recording = False
         self.trou_index     = 0
         self.mire_index     = 0
-        self._lock          = threading.Lock()  # protège les variables partagées entre callbacks
+        self._lock          = threading.Lock()
 
-        # [AJOUT] résolution dynamique des chemins via rospkg + params (évite le hardcoding)
-        # rospkg donne le chemin absolu du package dans le workspace
+        # ── Résolution des chemins de sauvegarde ──────────────────────────────
+        # rospkg donne le chemin absolu du package dans le workspace ROS.
+        # On remonte 2 niveaux (franka_integ_node → src → racine) pour atteindre
+        # le répertoire "data/" qui est à la racine du dépôt.
         pkg_path = rospkg.RosPack().get_path('franka_integ_node')
-        # Remonte 2 niveaux : franka_integ_node → src → racine workspace
-        ws_root = os.path.abspath(os.path.join(pkg_path, '..', '..'))
+        ws_root  = os.path.abspath(os.path.join(pkg_path, '..', '..'))
 
-        # Chemins lus depuis config/paths.yaml (chargé via rosparam dans le launchfile)
-        mire_rel = rospy.get_param('~mire_dir', 'data/mire')
-        trou_rel = rospy.get_param('~trou_dir', 'data/trou')
+        # Les chemins relatifs sont lus depuis les paramètres ROS (launch file).
+        # Valeurs par défaut si les paramètres sont absents.
+        mire_rel      = rospy.get_param('~mire_dir', 'data/mire')
+        trou_rel      = rospy.get_param('~trou_dir', 'data/trou')
         self.mire_dir = os.path.join(ws_root, mire_rel)
         self.trou_dir = os.path.join(ws_root, trou_rel)
-
-        # Define the folder to save images
         os.makedirs(self.mire_dir, exist_ok=True)
         os.makedirs(self.trou_dir, exist_ok=True)
 
-        # [AJOUT] reprend l'indexation là où on s'était arrêté (évite d'écraser les anciennes images)
+        # ── Reprise de l'indexation ────────────────────────────────────────────
+        # On scanne les fichiers déjà présents pour continuer la numérotation
+        # sans écraser les acquisitions précédentes.
         self.mire_index = self._next_mire_index()
         self.trou_index = self._next_trou_index()
 
-        # Define the file to save Cartesian poses
-        self.cart_poses_file = os.path.join(self.mire_dir, "cart_poses.csv")
-        # [AJOUT] crée le header uniquement si le fichier n'existe pas encore
+        # ── Fichier CSV des poses mire ─────────────────────────────────────────
+        # 17 colonnes : index + les 16 valeurs de ᴮT_O aplaties en row-major.
+        self.cart_poses_file = os.path.join(self.mire_dir, 'cart_poses.csv')
         if not os.path.exists(self.cart_poses_file):
             with open(self.cart_poses_file, 'w', newline='') as f:
-                # 17 colonnes : index + 16 valeurs de ᴮT_O (row-major)
-                header = ['index'] + ['t{}{}'.format(i, j) for i in range(4) for j in range(4)]
+                header = ['index'] + ['t{}{}'.format(i, j)
+                                      for i in range(4) for j in range(4)]
                 csv.writer(f).writerow(header)
 
-        # [AJOUT] abonnements aux topics caméra, robot et commandes GUI
+        # ── Abonnements ───────────────────────────────────────────────────────
         rospy.Subscriber('/franka_state_controller/franka_states',
                          FrankaState, self.cart_states_callback)
         rospy.Subscriber('/camera/color/image_raw',
                          Image, self.image_callback)
-        rospy.Subscriber('/actions',
-                         Int32, self.actions_callback)
+        # /actions reçoit les commandes numériques depuis actions_gui.py
+        rospy.Subscriber('/actions', Int32, self.actions_callback)
 
         rospy.loginfo("integ_vision_node prêt  mire=%s  trou=%s",
                       self.mire_dir, self.trou_dir)
 
+    # ── Callbacks ─────────────────────────────────────────────────────────────
+
     def actions_callback(self, msg):
-        # Activate fonctions (e.g. launch self.save_image_and_robot_state() to record a single image+pose)
-        # [COMPLÉTÉ]
+        """
+        Reçoit les commandes de la GUI :
+          1 → shot unique mire (image + pose)
+          2 → bascule enregistrement continu trou ON/OFF
+        """
         if msg.data == 1:
-            # Mode mire : un shot image + pose
             self.save_image_and_robot_state()
         elif msg.data == 2:
-            # Mode trou : bascule l'enregistrement continu ON/OFF
             with self._lock:
                 self.trou_recording = not self.trou_recording
                 state = self.trou_recording
             rospy.loginfo("Enregistrement trou : %s", "ON" if state else "OFF")
 
     def cart_states_callback(self, msg):
-        # Store the current Cartesian pose of the robot
-        # [COMPLÉTÉ] O_T_EE est column-major (16 floats) → reshape(4,4).T pour matrice homogène standard ᴮT_O
+        """
+        Met à jour la pose courante du robot.
+
+        O_T_EE dans FrankaState est stocké en column-major (convention Eigen),
+        soit 16 floats lus colonne par colonne.  reshape(4,4).T produit la
+        matrice homogène ᴮT_O standard (lignes = lignes de la matrice).
+        """
         pose = np.array(msg.O_T_EE).reshape(4, 4).T
         with self._lock:
             self.current_cartesian_pose = pose
 
     def image_callback(self, msg):
+        """
+        Reçoit chaque frame caméra.
+
+        En mode enregistrement trou (trou_recording=True), chaque image
+        est sauvegardée immédiatement sur disque.  L'incrément de l'index
+        est protégé par le lock pour éviter les doublons en cas de pics CPU.
+        La sauvegarde cv2.imwrite est effectuée hors du lock (I/O bloquante).
+        """
         try:
-            # Convert ROS Image message to OpenCV image and store it
             img = self.bridge.imgmsg_to_cv2(msg, desired_encoding='bgr8')
         except Exception as e:
-            rospy.logerr(f"Failed to process image: {e}")
+            rospy.logerr("image_callback : %s", e)
             return
 
-        # [AJOUT] enregistrement continu du trou : sauvegarde chaque frame si actif
         with self._lock:
             self.latest_image = img.copy()
             recording = self.trou_recording
             if recording:
                 idx = self.trou_index
-                self.trou_index += 1  # incrémente sous lock pour éviter les doublons
+                self.trou_index += 1
 
-        # Sauvegarde hors du lock pour ne pas bloquer les autres callbacks
         if recording:
             path = os.path.join(self.trou_dir, 'img_t_{:05d}.jpg'.format(idx))
             cv2.imwrite(path, img)
 
-    # [AJOUT] helpers pour reprendre l'indexation sans écraser les fichiers existants
+    # ── Helpers d'indexation ──────────────────────────────────────────────────
+
     def _next_mire_index(self):
         """Retourne le prochain index libre pour les images mire (img_NNN.jpg)."""
         files = [f for f in os.listdir(self.mire_dir)
-                 if f.startswith('img_') and not f.startswith('img_t_') and f.endswith('.jpg')]
-        if not files:
-            return 0
+                 if f.startswith('img_') and not f.startswith('img_t_')
+                 and f.endswith('.jpg')]
         indices = []
         for f in files:
             try:
@@ -132,8 +176,6 @@ class IntegVisionNode:
         """Retourne le prochain index libre pour les images trou (img_t_NNNNN.jpg)."""
         files = [f for f in os.listdir(self.trou_dir)
                  if f.startswith('img_t_') and f.endswith('.jpg')]
-        if not files:
-            return 0
         indices = []
         for f in files:
             try:
@@ -142,29 +184,34 @@ class IntegVisionNode:
                 pass
         return max(indices) + 1 if indices else 0
 
-    def save_image_and_robot_state(self):
-        if self.latest_image is None:
-            rospy.logwarn("No image received yet. Camera might not be active.")
-            return
+    # ── Sauvegarde mire ───────────────────────────────────────────────────────
 
+    def save_image_and_robot_state(self):
+        """
+        Sauvegarde atomique d'un couple (image, pose) pour la calibration mire.
+
+        L'image est écrite dans data/mire/img_NNN.jpg.
+        La pose ᴮT_O est ajoutée en fin de data/mire/cart_poses.csv sous la
+        forme d'une ligne : index, t00, t01, ..., t33  (16 valeurs row-major).
+        """
+        if self.latest_image is None:
+            rospy.logwarn("Pas d'image reçue — la caméra est-elle active ?")
+            return
         if self.current_cartesian_pose is None:
-            rospy.logwarn("No Cartesian pose received yet. Robot might not be active.")
+            rospy.logwarn("Pas de pose reçue — le contrôleur est-il actif ?")
             return
 
         try:
-            # Save the image & Save the Cartesian pose to the file
-            # [COMPLÉTÉ]
             with self._lock:
                 img  = self.latest_image.copy()
                 pose = self.current_cartesian_pose.copy()
                 idx  = self.mire_index
                 self.mire_index += 1
 
-            # Sauvegarde image au format img_NNN.jpg (zero-padded sur 3 chiffres)
             img_path = os.path.join(self.mire_dir, 'img_{:03d}.jpg'.format(idx))
             cv2.imwrite(img_path, img)
 
-            # Sauvegarde pose : index + 16 valeurs row-major de ᴮT_O
+            # pose.flatten() donne les 16 valeurs row-major de ᴮT_O
             row = [idx] + pose.flatten().tolist()
             with open(self.cart_poses_file, 'a', newline='') as f:
                 csv.writer(f).writerow(row)
@@ -172,14 +219,16 @@ class IntegVisionNode:
             rospy.loginfo("Shot mire #%03d sauvegardé", idx)
 
         except Exception as e:
-            rospy.logerr(f"Failed to save image or robot state: {e}")
+            rospy.logerr("save_image_and_robot_state : %s", e)
+
+    # ── Boucle principale ─────────────────────────────────────────────────────
 
     def run(self):
         rospy.spin()
 
+
 if __name__ == '__main__':
     try:
-        node = IntegVisionNode()
-        node.run()
+        IntegVisionNode().run()
     except rospy.ROSInterruptException:
         pass

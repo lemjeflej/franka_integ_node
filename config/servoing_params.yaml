@@ -1,8 +1,8 @@
 # ── Consigne visuelle ────────────────────────────────────────────────────────
-u_star: 468.0       # projection de la pointe outil dans l'image (calculée depuis O_T_C)
-v_star: 26.0        # idem — ≠ centre image car caméra est décalée de l'axe outil
-a_star: 4000.0      # surface cible en pixels² (à régler selon les images)
-Z_star: 0.15        # profondeur cible estimée en mètres
+u_star: 371.3       # mesuré : outil au-dessus du trou à la hauteur initiale de la simu
+v_star: 180.4       # mesuré : idem
+a_star: 6879        # mesuré : aire à la position de déclenchement d'insertion
+Z_star: 0.14        # estimé : world_z(cible=1.2) - world_z(base=0.733) - camera_z(base=0.3305)
 
 # ── Gains ────────────────────────────────────────────────────────────────────
 lambda_xy: 0.3      # gain erreur position (u, v)
@@ -12,7 +12,7 @@ lambda_a:  0.05     # gain erreur surface  (a)
 v_max: 0.01         # m/s — matches cart_imp_integ_follow internal limit
 
 # ── Sécurité force ───────────────────────────────────────────────────────────
-f_ext_z_max: 5.0    # N — stop si force Z dépasse ce seuil
+f_ext_z_max: 2.0    # N — 2.0 en simu (impédance limitée), 5.0 sur le vrai robot
 
 # ── Phase d'insertion (boucle ouverte) ───────────────────────────────────────
 v_insertion: 0.02   # m/s — vitesse de descente en insertion
